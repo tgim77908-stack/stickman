@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>스틱맨 배틀: 오버워치 얼티밋</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Noto+Sans+KR:wght@400;900&display=swap');
+        
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #020617;
+            margin: 0;
+            overflow: hidden;
+            user-select: none;
+            color: white;
+        }
+        .font-title { font-family: 'Black Han Sans', sans-serif; }
+        canvas {
+            display: block;
+            width: 100%;
+            max-height: 75vh;
+            background: radial-gradient(circle at center, #1e293b 0%, #020617 100%);
+        }
+        .hp-transition { transition: width 0.2s ease-out; }
+        
+        /* 영웅 카드 스타일 */
+        .hero-card { 
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .hero-card.selected { 
+            transform: scale(1.05);
+            border-color: #fbbf24;
+            background: rgba(251, 191, 36, 0.15);
+            box-shadow: 0 0 20px rgba(251, 191, 36, 0.4);
+        }
+        
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        
+        @keyframes ready-pulse {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.05); opacity: 0.9; }
+        }
+        .btn-ready { animation: ready-pulse 1.5s infinite; }
+    </style>
+</head>
+<body>
+
+<div id="app" class="relative w-full h-screen flex flex-col items-center justify-center bg-slate-950">
+    <!-- 1. 영웅 선택 화면 -->
+    <div id="select-screen" class="z-10 flex flex-col items-center w-full h-full max-w-6xl px-6 py-8">
+        <div class="text-center mb-6">
+            <h1 class="text-6xl font-black italic mb-2 tracking-tighter font-title text-transparent bg-clip-text bg-gradient-to-br from-white to-blue-500">
+                HERO SELECT
+            </h1>
+            <p id="instruction" class="text-slate-500 font-bold uppercase tracking-widest text-xs">영웅을 선택하여 전투를 준비하세요</p>
+        </div>
+
+        <div id="hero-grid" class="grid grid-cols-4 md:grid-cols-5 lg:grid-cols-10 gap-3 mb-8 w-full overflow-y-auto no-scrollbar p-4 bg-white/5 rounded-[2rem] border border-white/10">
+            <!-- 영웅 카드가 JS에서 동적 생성됩니다 -->
+        </div>
+
+        <button id="start-btn" onclick="startGame()" disabled class="px-20 py-5 bg-slate-800 opacity-50 cursor-not-allowed rounded-full transition-all duration-300 shadow-2xl border-b-4 border-slate-900 group">
+            <span id="start-btn-text" class="text-2xl font-black italic text-slate-500 uppercase">Select a Hero</span>
+        </button>
+    </div>
+
+    <!-- 2. 게임 HUD -->
+    <div id="game-hud" class="hidden absolute inset-0 flex flex-col items-center pointer-events-none">
+        <div class="w-full max-w-6xl px-8 pt-8 flex justify-between items-start z-20">
+            <!-- Player HP -->
+            <div class="w-[42%]">
+                <div class="flex justify-between items-end mb-1">
+                    <div class="flex flex-col">
+                        <span id="p1-hero-role" class="text-[10px] font-black text-blue-400 uppercase tracking-widest">ROLE</span>
+                        <span class="text-4xl font-black italic leading-none" id="p1-display-name">PLAYER</span>
+                    </div>
+                    <span id="p1-hp-text" class="text-5xl font-black font-mono italic">1000</span>
+                </div>
+                <div class="h-4 bg-slate-900/80 rounded-full border border-white/10 overflow-hidden p-0.5">
+                    <div id="p1-hp-bar" class="h-full hp-transition bg-gradient-to-r from-blue-600 to-blue-400 rounded-full w-full"></div>
+                </div>
+            </div>
+
+            <!-- Enemy HP -->
+            <div class="w-[42%] text-right">
+                <div class="flex justify-between items-end mb-1">
+                    <span id="p2-hp-text" class="text-5xl font-black font-mono italic text-red-500">1000</span>
+                    <div class="flex flex-col">
+                        <span id="p2-hero-role" class="text-[10px] font-black text-red-400 uppercase tracking-widest">AI</span>
+                        <span class="text-4xl font-black italic leading-none" id="p2-display-name">ENEMY</span>
+                    </div>
+                </div>
+                <div class="h-4 bg-slate-900/80 rounded-full border border-white/10 overflow-hidden p-0.5">
+                    <div id="p2-hp-bar" class="h-full hp-transition bg-gradient-to-l from-red-600 to-red-400 ml-auto rounded-full w-full"></div>
+                </div>
+            </div>
+        </div>
+
+        <canvas id="gameCanvas" class="mt-auto mb-auto"></canvas>
+
+        <!-- Skill Overlay (Simplified) -->
+        <div class="absolute bottom-10 flex gap-6 items-center pointer-events-auto">
+            <div class="flex items-center bg-black/60 p-2 rounded-2xl border border-white/10 backdrop-blur-md">
+                <div id="skill-btn-ui" class="w-14 h-14 rounded-xl border-2 border-white/20 bg-black/40 flex items-center justify-center relative overflow-hidden transition-all">
+                    <div id="skill-cooldown-overlay" class="absolute bottom-0 w-full bg-blue-500/50" style="height: 0%"></div>
+                    <span id="skill-icon-hud" class="text-2xl z-10">⚔️</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 3. 결과 화면 -->
+    <div id="game-over" class="hidden absolute inset-0 bg-slate-950/98 z-50 flex flex-col items-center justify-center backdrop-blur-2xl">
+        <h2 id="winner-text" class="text-[10rem] font-black italic mb-4 tracking-tighter font-title leading-none">VICTORY</h2>
+        <button onclick="location.reload()" class="px-16 py-5 bg-white text-black rounded-full font-black text-xl hover:scale-110 transition-all shadow-2xl">
+            REMATCH
+        </button>
+    </div>
+</div>
+
+<script>
+const HERO_DATA = [
+    { id: 'TRACER', name: '트레이서', role: 'DPS', icon: '⚡', color: '#ff9c00', hp: 700, speed: 1.3, damage: 40, weapon: 'HITSCAN', skill: '점멸', cooldown: 3000 },
+    { id: 'GENJI', name: '겐지', role: 'DPS', icon: '🐉', color: '#97ef00', hp: 800, speed: 1.2, damage: 55, weapon: 'PROJECTILE', skill: '질풍참', cooldown: 5000 },
+    { id: 'REAPER', name: '리퍼', role: 'DPS', icon: '💀', color: '#7d3e3e', hp: 900, speed: 0.9, damage: 15, weapon: 'SHOTGUN', skill: '망령화', cooldown: 6000 },
+    { id: 'SOLDIER', name: '솔저: 76', role: 'DPS', icon: '🔫', color: '#697794', hp: 850, speed: 1.0, damage: 45, weapon: 'HITSCAN', skill: '생체장', cooldown: 8000 },
+    { id: 'PHARAH', name: '파라', role: 'DPS', icon: '🚀', color: '#3e7dca', hp: 800, speed: 0.9, damage: 80, weapon: 'ROCKET', skill: '점프 추진기', cooldown: 7000 },
+    { id: 'HANZO', name: '한조', role: 'DPS', icon: '🏹', color: '#b9b48a', hp: 800, speed: 0.9, damage: 90, weapon: 'BOW', skill: '폭풍 화살', cooldown: 6000 },
+    { id: 'WIDOW', name: '위도우메이커', role: 'DPS', icon: '🕸️', color: '#9e6aa8', hp: 700, speed: 0.8, damage: 120, weapon: 'SNIPER', skill: '갈고리', cooldown: 8000 },
+    { id: 'JUNKRAT', name: '정크랫', role: 'DPS', icon: '💣', color: '#e0b33a', hp: 800, speed: 1.0, damage: 70, weapon: 'GRENADE', skill: '충격 지뢰', cooldown: 5000 },
+    { id: 'MCCREE', name: '캐시디', role: 'DPS', icon: '🤠', color: '#ae2f2f', hp: 850, speed: 0.9, damage: 75, weapon: 'HITSCAN', skill: '구르기', cooldown: 4000 },
+    { id: 'REIN', name: '라인하르트', role: 'TANK', icon: '🛡️', color: '#95a5a6', hp: 1500, speed: 0.7, damage: 100, weapon: 'MELEE', skill: '돌진', cooldown: 6000 },
+    { id: 'HOG', name: '로드호그', role: 'TANK', icon: '🐷', color: '#c0392b', hp: 1800, speed: 0.7, damage: 15, weapon: 'SHOTGUN', skill: '갈고리', cooldown: 7000 },
+    { id: 'WINSTON', name: '윈스턴', role: 'TANK', icon: '🦍', color: '#34495e', hp: 1400, speed: 1.0, damage: 5, weapon: 'TESLA', skill: '점프 팩', cooldown: 5000 },
+    { id: 'DVA', name: 'D.Va', role: 'TANK', icon: '🐰', color: '#ed498d', hp: 1300, speed: 0.8, damage: 12, weapon: 'SHOTGUN', skill: '부스터', cooldown: 4000 },
+    { id: 'ZARYA', name: '자리야', role: 'TANK', icon: '🔋', color: '#f368e0', hp: 1200, speed: 0.8, damage: 4, weapon: 'BEAM', skill: '입자 방벽', cooldown: 8000 },
+    { id: 'ANA', name: '아나', role: 'SUPP', icon: '💉', color: '#718093', hp: 800, speed: 0.9, damage: 60, weapon: 'PROJECTILE', skill: '수면총', cooldown: 9000 },
+    { id: 'MERCY', name: '메르시', role: 'SUPP', icon: '😇', color: '#f5f6fa', hp: 800, speed: 1.0, damage: 30, weapon: 'PROJECTILE', skill: '수호천사', cooldown: 3000 },
+    { id: 'LUCIO', name: '루시오', role: 'SUPP', icon: '🐸', color: '#44bd32', hp: 800, speed: 1.4, damage: 25, weapon: 'PROJECTILE', skill: '소리 파동', cooldown: 4000 },
+    { id: 'KIRIKO', name: '키리코', role: 'SUPP', icon: '🦊', color: '#dcdde1', hp: 800, speed: 1.1, damage: 45, weapon: 'PROJECTILE', skill: '정화의 방울', cooldown: 8000 },
+    { id: 'SOMBRA', name: '솜브라', role: 'DPS', icon: '👾', color: '#8c7ae6', hp: 800, speed: 1.1, damage: 35, weapon: 'HITSCAN', skill: '위치 변환기', cooldown: 5000 },
+    { id: 'BASTION', name: '바스티온', role: 'DPS', icon: '🤖', color: '#40739e', hp: 1000, speed: 0.7, damage: 45, weapon: 'HITSCAN', skill: '강습 모드', cooldown: 10000 },
+];
+
+const CONFIG = {
+    GRAVITY: 0.7,
+    FRICTION: 0.85,
+    JUMP_FORCE: -14,
+    CANVAS_WIDTH: 1200,
+    CANVAS_HEIGHT: 500,
+    GROUND_Y: 420
+};
+
+let p1, p2, projectiles = [], particles = [], damageTexts = [], screenShake = 0;
+let currentPhase = 'SELECT';
+let selectedIdx = -1;
+const keys = {};
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+canvas.width = CONFIG.CANVAS_WIDTH;
+canvas.height = CONFIG.CANVAS_HEIGHT;
+
+class Particle {
+    constructor(x, y, color) {
+        this.x = x; this.y = y; this.color = color;
+        this.vx = (Math.random() - 0.5) * 10;
+        this.vy = (Math.random() - 0.5) * 10;
+        this.alpha = 1;
+        this.size = Math.random() * 4 + 2;
+    }
+    update() { this.x += this.vx; this.y += this.vy; this.alpha -= 0.02; }
+}
+
+class DamageText {
+    constructor(x, y, text, color) {
+        this.x = x; this.y = y; this.text = text; this.color = color;
+        this.vy = -2; this.alpha = 1;
+    }
+    update() { this.y += this.vy; this.alpha -= 0.02; }
+}
+
+class Stickman {
+    constructor(isPlayer, hero, x) {
+        this.isPlayer = isPlayer;
+        this.hero = hero;
+        this.x = x; this.y = CONFIG.GROUND_Y;
+        this.vx = 0; this.vy = 0;
+        this.hp = hero.hp;
+        this.maxHp = hero.hp;
+        this.facing = isPlayer ? 1 : -1;
+        this.state = 'IDLE'; // IDLE, ATTACK, HIT, STUNNED, SKILL
+        this.jumpCount = 0;
+        this.skillCd = 0;
+        this.animFrame = 0;
+        this.invulnerable = false;
+        this.invulTimer = 0;
+        this.flying = false;
+    }
+
+    update(target) {
+        if (this.hp <= 0) return;
+
+        // Timers
+        if (this.invulTimer > 0) {
+            this.invulTimer -= 16;
+            if (this.invulTimer <= 0) this.invulnerable = false;
+        }
+        if (this.skillCd > 0) this.skillCd -= 16;
+
+        // Player Movement Logic
+        if (this.isPlayer && this.state !== 'STUNNED') {
+            if (keys['a']) { 
+                this.vx -= this.hero.speed * 1.2; 
+                this.facing = -1; 
+            }
+            if (keys['d']) { 
+                this.vx += this.hero.speed * 1.2; 
+                this.facing = 1; 
+            }
+        }
+
+        // Basic AI Logic
+        if (!this.isPlayer && this.state !== 'STUNNED') {
+            this.runAILogic(target);
+        }
+
+        // Physics
+        this.vy += (this.hero.id === 'PHARAH' && this.flying) ? -0.4 : CONFIG.GRAVITY;
+        this.x += this.vx;
+        this.y += this.vy;
+        this.vx *= CONFIG.FRICTION;
+
+        if (this.y > CONFIG.GROUND_Y) {
+            this.y = CONFIG.GROUND_Y;
+            this.vy = 0;
+            this.jumpCount = 0;
+            this.flying = false;
+        }
+
+        this.x = Math.max(50, Math.min(CONFIG.CANVAS_WIDTH - 50, this.x));
+        this.animFrame += 0.15;
+    }
+
+    runAILogic(target) {
+        const dist = Math.abs(target.x - this.x);
+        const dir = target.x > this.x ? 1 : -1;
+
+        // AI Distance Management based on role
+        if (this.hero.role === 'TANK' || this.hero.id === 'GENJI' || this.hero.id === 'REAPER') {
+            // Aggressive chase
+            if (dist > 150) this.vx += dir * this.hero.speed * 0.8;
+            this.facing = dir;
+        } else if (this.hero.id === 'WIDOW' || this.hero.id === 'ANA' || this.hero.id === 'HANZO') {
+            // Keep distance
+            if (dist < 400) this.vx -= dir * this.hero.speed * 0.7;
+            this.facing = dir;
+        } else {
+            // Mid range
+            if (dist > 300) this.vx += dir * this.hero.speed * 0.7;
+            else if (dist < 150) this.vx -= dir * this.hero.speed * 0.7;
+            this.facing = dir;
+        }
+
+        // Simple Dodging
+        projectiles.forEach(p => {
+            if (p.owner !== this && Math.abs(p.x - this.x) < 100 && Math.abs(p.y - this.y) < 100) {
+                if (Math.random() > 0.95 && this.jumpCount < 2) {
+                    this.vy = CONFIG.JUMP_FORCE;
+                    this.jumpCount++;
+                }
+            }
+        });
+
+        // Use Attack/Skill
+        if (dist < 500 && Math.random() > 0.97) this.attack(target);
+        if (dist < 400 && Math.random() > 0.99) this.useSkill(target);
+    }
+
+    attack(target) {
+        if (this.hp <= 0 || this.state === 'STUNNED' || this.invulnerable) return;
+
+        const pCount = this.hero.weapon === 'SHOTGUN' ? 6 : 1;
+        const spread = this.hero.weapon === 'SHOTGUN' ? 0.4 : 0;
+        const speedMultiplier = (this.hero.weapon === 'HITSCAN' || this.hero.weapon === 'SNIPER') ? 2.5 : 1;
+
+        for (let i = 0; i < pCount; i++) {
+            const vyOffset = (Math.random() - 0.5) * spread * 10;
+            projectiles.push({
+                x: this.x + this.facing * 30,
+                y: this.y - 50,
+                vx: this.facing * (12 + (this.hero.weapon === 'HITSCAN' ? 20 : 0)) * speedMultiplier,
+                vy: vyOffset,
+                owner: this,
+                damage: this.hero.damage,
+                color: this.hero.color,
+                size: this.hero.weapon === 'ROCKET' || this.hero.weapon === 'GRENADE' ? 12 : 5,
+                type: this.hero.weapon
+            });
+        }
+        
+        // Winston/Zarya Special Beam Logic
+        if (this.hero.weapon === 'TESLA' || this.hero.weapon === 'BEAM') {
+            const dist = Math.abs(this.x - target.x);
+            if (dist < 200 && Math.abs(this.y - target.y) < 100) {
+                target.takeDamage(this.hero.damage, this.facing);
+            }
+        }
+    }
+
+    useSkill(target) {
+        if (this.skillCd > 0 || this.hp <= 0 || this.state === 'STUNNED') return;
+
+        const hId = this.hero.id;
+        switch (hId) {
+            case 'TRACER': this.x += this.facing * 250; break;
+            case 'GENJI': this.vx = this.facing * 40; this.attack(target); break;
+            case 'REAPER': this.invulnerable = true; this.invulTimer = 2500; this.vx = this.facing * 10; break;
+            case 'SOLDIER': this.hp = Math.min(this.maxHp, this.hp + 200); break;
+            case 'PHARAH': this.vy = -20; this.flying = true; break;
+            case 'REIN': this.vx = this.facing * 30; break;
+            case 'HOG': 
+                projectiles.push({ x: this.x, y: this.y-50, vx: this.facing * 20, vy: 0, owner: this, damage: 20, color: '#fff', size: 8, type: 'HOOK' });
+                break;
+            case 'ANA':
+                projectiles.push({ x: this.x, y: this.y-50, vx: this.facing * 18, vy: 0, owner: this, damage: 10, color: '#aaf', size: 6, type: 'SLEEP' });
+                break;
+            case 'KIRIKO': this.invulnerable = true; this.invulTimer = 1000; break;
+            case 'WINSTON': this.vy = -15; this.vx = this.facing * 15; break;
+            case 'DVA': this.vx = this.facing * 25; this.invulnerable = true; this.invulTimer = 1500; break;
+            case 'MERCY': this.hp = Math.min(this.maxHp, this.hp + 300); break;
+            case 'LUCIO': target.vx = this.facing * 25; break;
+            case 'SOMBRA': this.x = Math.random() * CONFIG.CANVAS_WIDTH; break;
+            default: this.vx = this.facing * 20;
+        }
+
+        this.skillCd = this.hero.cooldown;
+    }
+
+    takeDamage(dmg, dir) {
+        if (this.invulnerable) return;
+        this.hp -= dmg;
+        this.vx += dir * 5;
+        this.vy -= 2;
+        screenShake = 5;
+        
+        // Particles
+        for(let i=0; i<5; i++) particles.push(new Particle(this.x, this.y-50, this.hero.color));
+        damageTexts.push(new DamageText(this.x, this.y-80, `-${Math.round(dmg)}`, this.isPlayer ? '#f87171' : '#60a5fa'));
+
+        if (this.hp <= 0) {
+            currentPhase = 'GAMEOVER';
+            document.getElementById('game-over').classList.remove('hidden');
+            document.getElementById('winner-text').innerText = this.isPlayer ? 'DEFEAT' : 'VICTORY';
+            document.getElementById('winner-text').style.color = this.isPlayer ? '#ef4444' : '#fbbf24';
+        }
+    }
+}
+
+function renderGrid() {
+    const grid = document.getElementById('hero-grid');
+    grid.innerHTML = '';
+    HERO_DATA.forEach((h, idx) => {
+        const isSelected = selectedIdx === idx;
+        const card = document.createElement('div');
+        card.className = `hero-card p-3 rounded-2xl border-2 flex flex-col items-center cursor-pointer bg-slate-900/60 ${isSelected ? 'selected border-blue-400' : 'border-white/5 hover:border-white/20'}`;
+        
+        card.onclick = () => { 
+            selectedIdx = idx;
+            updateStartButton();
+            renderGrid(); 
+        };
+
+        card.innerHTML = `
+            <div class="text-3xl mb-1">${h.icon}</div>
+            <div class="text-[9px] font-black uppercase text-slate-500 tracking-tighter">${h.role}</div>
+            <div class="text-[11px] font-black italic truncate w-full text-center">${h.name}</div>
+        `;
+        grid.appendChild(card);
+    });
+}
+
+function updateStartButton() {
+    const btn = document.getElementById('start-btn');
+    const btnText = document.getElementById('start-btn-text');
+    const instruction = document.getElementById('instruction');
+
+    if (selectedIdx !== -1) {
+        btn.disabled = false;
+        btn.className = "px-20 py-5 bg-blue-600 rounded-full transition-all hover:bg-blue-500 active:scale-95 shadow-2xl group border-b-4 border-blue-800 cursor-pointer btn-ready";
+        btnText.innerText = "Ready for Battle";
+        btnText.className = "text-2xl font-black italic text-white transition-all uppercase";
+        instruction.innerText = `${HERO_DATA[selectedIdx].name} 준비 완료!`;
+        instruction.className = "text-blue-400 font-black uppercase tracking-widest text-xs animate-pulse";
+    }
+}
+
+function startGame() {
+    if (selectedIdx === -1) return;
+
+    currentPhase = 'PLAYING';
+    document.getElementById('select-screen').classList.add('hidden');
+    document.getElementById('game-hud').classList.remove('hidden');
+    
+    const pH = HERO_DATA[selectedIdx];
+    let aiIdx = Math.floor(Math.random() * HERO_DATA.length);
+    while(aiIdx === selectedIdx) aiIdx = Math.floor(Math.random() * HERO_DATA.length);
+    const aH = HERO_DATA[aiIdx];
+
+    p1 = new Stickman(true, pH, 200);
+    p2 = new Stickman(false, aH, 1000);
+    
+    document.getElementById('p1-hero-role').innerText = pH.role;
+    document.getElementById('p1-display-name').innerText = pH.name;
+    document.getElementById('p2-hero-role').innerText = `ENEMY ${aH.role}`;
+    document.getElementById('p2-display-name').innerText = aH.name;
+    document.getElementById('skill-icon-hud').innerText = pH.icon;
+    
+    requestAnimationFrame(gameLoop);
+}
+
+function gameLoop() {
+    if (currentPhase !== 'PLAYING') return;
+
+    // Update
+    p1.update(p2);
+    p2.update(p1);
+
+    // Projectiles
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+        const prj = projectiles[i];
+        prj.x += prj.vx;
+        prj.y += prj.vy;
+
+        const target = prj.owner === p1 ? p2 : p1;
+        const dist = Math.sqrt((prj.x - target.x)**2 + (prj.y - (target.y - 50))**2);
+
+        if (dist < 40) {
+            if (prj.type === 'HOOK') {
+                target.x = prj.owner.x + (prj.owner.facing * 100);
+            } else if (prj.type === 'SLEEP') {
+                target.state = 'STUNNED';
+                setTimeout(() => target.state = 'IDLE', 2000);
+            } else {
+                target.takeDamage(prj.damage, prj.vx > 0 ? 1 : -1);
+            }
+            projectiles.splice(i, 1);
+            continue;
+        }
+
+        if (prj.x < 0 || prj.x > CONFIG.CANVAS_WIDTH || Math.abs(prj.y) > 1000) {
+            projectiles.splice(i, 1);
+        }
+    }
+
+    // Particles & Damage Text
+    particles.forEach((p, i) => { p.update(); if(p.alpha <= 0) particles.splice(i, 1); });
+    damageTexts.forEach((d, i) => { d.update(); if(d.alpha <= 0) damageTexts.splice(i, 1); });
+
+    // HUD
+    document.getElementById('p1-hp-bar').style.width = `${(p1.hp / p1.maxHp) * 100}%`;
+    document.getElementById('p2-hp-bar').style.width = `${(p2.hp / p2.maxHp) * 100}%`;
+    document.getElementById('p1-hp-text').innerText = Math.max(0, Math.round(p1.hp));
+    document.getElementById('p2-hp-text').innerText = Math.max(0, Math.round(p2.hp));
+    document.getElementById('skill-cooldown-overlay').style.height = `${(p1.skillCd / p1.hero.cooldown) * 100}%`;
+
+    // Draw
+    draw();
+    requestAnimationFrame(gameLoop);
+}
+
+function draw() {
+    ctx.save();
+    if (screenShake > 0) {
+        ctx.translate((Math.random()-0.5)*screenShake, (Math.random()-0.5)*screenShake);
+        screenShake *= 0.9;
+    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Ground
+    ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, CONFIG.GROUND_Y + 5); ctx.lineTo(canvas.width, CONFIG.GROUND_Y + 5); ctx.stroke();
+
+    const drawStickman = (ent) => {
+        ctx.save();
+        ctx.translate(ent.x, ent.y);
+        ctx.scale(ent.facing, 1);
+        
+        ctx.strokeStyle = ent.invulnerable ? '#fff' : ent.hero.color;
+        if (ent.state === 'STUNNED') ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 5;
+        ctx.lineCap = 'round';
+
+        // Body
+        ctx.beginPath(); ctx.arc(0, -75, 12, 0, Math.PI * 2); ctx.stroke(); // Head
+        ctx.beginPath(); ctx.moveTo(0, -63); ctx.lineTo(0, -25); ctx.stroke(); // Spine
+        
+        const walk = Math.sin(ent.animFrame * 2) * 15;
+        ctx.beginPath(); ctx.moveTo(0, -25); ctx.lineTo(-12, 0 - Math.abs(walk)); ctx.stroke(); // Leg 1
+        ctx.beginPath(); ctx.moveTo(0, -25); ctx.lineTo(12, 0 - Math.abs(-walk)); ctx.stroke(); // Leg 2
+
+        // Arms
+        ctx.beginPath(); ctx.moveTo(0, -55); ctx.lineTo(25, -50 + Math.sin(ent.animFrame)*5); ctx.stroke();
+        
+        // Hero Icon Overlay
+        ctx.scale(ent.facing, 1);
+        ctx.font = '14px Arial';
+        ctx.fillStyle = 'white';
+        ctx.textAlign = 'center';
+        ctx.fillText(ent.hero.icon, 0, -100);
+
+        ctx.restore();
+    };
+
+    drawStickman(p1);
+    drawStickman(p2);
+
+    projectiles.forEach(p => {
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI*2); ctx.fill();
+    });
+
+    particles.forEach(p => {
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, p.size, p.size);
+    });
+
+    damageTexts.forEach(d => {
+        ctx.globalAlpha = d.alpha;
+        ctx.fillStyle = d.color;
+        ctx.font = 'bold 20px font-title';
+        ctx.fillText(d.text, d.x, d.y);
+    });
+
+    ctx.restore();
+}
+
+window.onload = () => renderGrid();
+
+window.addEventListener('keydown', e => {
+    const k = e.key.toLowerCase(); keys[k] = true;
+    if (currentPhase === 'PLAYING') {
+        if (k === 'w' && p1.jumpCount < 2) { p1.vy = CONFIG.JUMP_FORCE; p1.jumpCount++; }
+        if (k === 'j') p1.attack(p2);
+        if (k === 'k') p1.useSkill(p2);
+    }
+});
+window.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
+
+</script>
+</body>
+</html>
